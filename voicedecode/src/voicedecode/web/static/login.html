@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in — voicedecode</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🎙</text></svg>">
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --border: #e2e0da; --text: #1c1b19;
+    --muted: #6b6862; --accent: #b4552d; --accent-soft: #f3e4dc; --err: #a8321f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17181a; --panel: #1e2023; --border: #32353a; --text: #e8e6e3;
+      --muted: #9b9791; --accent: #e0865c; --accent-soft: #33251d; --err: #e8836f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: var(--bg); color: var(--text); padding: 24px;
+    font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 32px; width: 100%; max-width: 380px;
+  }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  p.sub { color: var(--muted); margin: 0 0 24px; font-size: .92rem; }
+  label { display: block; font-size: .87rem; margin-bottom: 6px; color: var(--muted); }
+  input {
+    font: inherit; width: 100%; padding: 10px 12px; border-radius: 7px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  }
+  input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+  button {
+    font: inherit; font-size: .95rem; width: 100%; margin-top: 18px; padding: 10px;
+    border-radius: 7px; border: 1px solid var(--accent); background: var(--accent);
+    color: #fff; cursor: pointer;
+  }
+  button:hover { opacity: .9; }
+  .error {
+    background: var(--accent-soft); border: 1px solid var(--err); color: var(--err);
+    padding: 10px 12px; border-radius: 7px; font-size: .89rem; margin-bottom: 18px;
+  }
+</style>
+</head>
+<body>
+  <form class="card" method="post" action="__ACTION__">
+    <h1>voicedecode</h1>
+    <p class="sub">Multilingual meeting transcription. Sign in to continue.</p>
+    __ERROR__
+    <label for="password">Password</label>
+    <input type="password" id="password" name="password" autocomplete="current-password"
+           required autofocus>
+    <button type="submit">Sign in</button>
+  </form>
+</body>
+</html>

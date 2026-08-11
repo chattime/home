@@ -109,6 +109,126 @@ provider layer genuinely pluggable.
   tool — a finished transcript should be downloaded, not left on the server.
 - **Uploaded audio is deleted** as soon as transcription finishes.
 
+## Deploying to a subdomain
+
+The app is designed to sit behind a reverse proxy on a host you control, guarded by
+a shared password. **It refuses to start** on a non-localhost address unless
+`VOICEDECODE_PASSWORD`, `VOICEDECODE_SECRET_KEY`, and `VOICEDECODE_ALLOWED_HOSTS`
+are all set — a deployment silently running wide open is the failure mode most worth
+preventing.
+
+### What you need first
+
+1. A Linux host with a public IP. Transcription happens at Google, not on your box,
+   so 1 vCPU / 1 GB RAM is enough.
+2. A DNS **A record** pointing your subdomain at that host.
+3. **Ports 80 and 443** open — 80 is required for the TLS certificate challenge.
+
+Confirm DNS has propagated before starting, or certificate issuance will fail:
+
+```bash
+dig +short voice.sentinalogistics.com.my    # must print your server's IP
+```
+
+### Path A — fresh host (Docker + Caddy, TLS automatic)
+
+```bash
+git clone <this repo> && cd home/voicedecode
+cp .env.example .env
+```
+
+Fill in `.env` — generate the secrets rather than inventing them:
+
+```bash
+openssl rand -base64 24    # -> VOICEDECODE_PASSWORD
+openssl rand -hex 32       # -> VOICEDECODE_SECRET_KEY
+```
+
+Then:
+
+```bash
+docker compose up -d
+docker compose logs -f caddy      # watch the certificate being issued
+curl -sI https://voice.sentinalogistics.com.my   # expect 303 -> /login
+```
+
+Caddy obtains and renews the Let's Encrypt certificate itself. The app is **not**
+published to the host — only Caddy can reach it, over the compose network.
+
+### Path B — host that already serves the main site
+
+Do not use the bundled Caddy; it would fight the existing server for ports 80/443.
+Check what's running first:
+
+```bash
+sudo ss -ltnp | grep -E ':(80|443)\s'    # what owns the web ports
+systemctl is-active nginx caddy apache2
+```
+
+Then run the app alone, published on localhost only. Add to the `app` service in
+`docker-compose.yml`:
+
+```yaml
+    ports:
+      - "127.0.0.1:8000:8000"
+```
+
+```bash
+docker compose up -d app
+```
+
+And add the subdomain to your existing proxy. For nginx, `deploy/nginx-voicedecode.conf`
+is a standalone vhost that touches nothing else:
+
+```bash
+sudo cp deploy/nginx-voicedecode.conf /etc/nginx/sites-available/voicedecode
+sudo ln -s /etc/nginx/sites-available/voicedecode /etc/nginx/sites-enabled/
+sudo certbot --nginx -d voice.sentinalogistics.com.my   # get the cert
+sudo nginx -t && sudo systemctl reload nginx            # test before reloading
+```
+
+Two settings in that file are load-bearing and easy to miss if you write your own:
+`client_max_body_size 500M` (nginx defaults to 1 MB, which rejects every real
+recording) and `proxy_read_timeout 3600s` (the default 60s severs the connection
+mid-transcription).
+
+### Operating it
+
+```bash
+docker compose logs -f app                    # what it's doing
+docker compose restart app                     # transcripts survive this
+docker compose down                            # stop; volumes are kept
+```
+
+**Rotating the password:** change `VOICEDECODE_PASSWORD` in `.env`, then
+`docker compose up -d app`. Existing sessions stay valid until they expire — to
+force everyone out immediately, change `VOICEDECODE_SECRET_KEY` at the same time.
+
+**Backups:** transcripts live in the `transcripts` Docker volume.
+
+```bash
+docker run --rm -v voicedecode_transcripts:/data -v "$PWD:/backup" \
+  alpine tar czf /backup/transcripts.tar.gz -C /data .
+```
+
+### What protects it
+
+| Concern | Measure |
+| --- | --- |
+| Unauthorized access | Shared password; every route protected by default via a global dependency with a small explicit allowlist |
+| Password guessing | Constant-time comparison; per-IP lockout after 10 failures in 15 minutes |
+| Quota abuse | Per-session cap on concurrent jobs (`VOICEDECODE_MAX_JOBS_PER_SESSION`) |
+| Host-header probing | `VOICEDECODE_ALLOWED_HOSTS` — the app ignores requests for any other name |
+| Session theft | Signed cookies, `HttpOnly`, `Secure`, `SameSite=Lax`; session rotated on login |
+| Disk exhaustion | 500 MB upload cap enforced while streaming; uploads deleted after transcription |
+| Data accumulation | Retention sweep deletes transcripts past `VOICEDECODE_RETENTION_DAYS` |
+| XSS | Strict CSP; all transcript text escaped before insertion into the DOM |
+
+**One thing a shared password cannot do:** separate users from each other. Everyone
+who signs in is the same principal and can see every transcript in the list. That's
+the right trade for a small team that already shares the meetings, and the wrong one
+if you need per-person isolation — that would need named accounts.
+
 ## Configuration
 
 All optional except the key. Set in `.env` or the environment.
@@ -116,7 +236,14 @@ All optional except the key. Set in `.env` or the environment.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | — | **Required.** |
+| `VOICEDECODE_PASSWORD` | — | Shared web password. Required for any non-localhost bind. |
+| `VOICEDECODE_SECRET_KEY` | — | Session cookie signing key. Required for any non-localhost bind. |
+| `VOICEDECODE_ALLOWED_HOSTS` | `*` | Comma-separated hostnames to accept. Required for any non-localhost bind. |
 | `VOICEDECODE_MODEL` | `gemini-3.5-flash` | Which model to use. |
+| `VOICEDECODE_DATA_DIR` | `data` | Where transcripts are persisted. |
+| `VOICEDECODE_RETENTION_DAYS` | `30` | Delete transcripts older than this. `0` disables. |
+| `VOICEDECODE_MAX_JOBS_PER_SESSION` | `3` | Concurrent transcriptions per signed-in browser. |
+| `VOICEDECODE_SECURE_COOKIES` | `true` | HTTPS-only cookies. Set `false` only for local HTTP testing. |
 | `VOICEDECODE_CACHE_DIR` | `.voicedecode-cache` | Where responses are cached. |
 | `VOICEDECODE_NO_CACHE` | `0` | Set `1` to always call the API. |
 | `VOICEDECODE_CHUNK_THRESHOLD_SECONDS` | `1800` | Split recordings longer than this. |
@@ -125,7 +252,7 @@ All optional except the key. Set in `.env` or the environment.
 ## Development
 
 ```bash
-uv run pytest -q          # 88 tests, fully offline — no key, no network
+uv run pytest -q          # 151 tests, fully offline — no key, no network
 uv run ruff check .
 ```
 

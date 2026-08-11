@@ -1,0 +1,44 @@
+# Caddy config for voicedecode.
+#
+# TLS is automatic: Caddy obtains and renews a Let's Encrypt certificate for the
+# domain below, provided ports 80 and 443 are reachable and DNS already points here.
+
+{
+	# Where Let's Encrypt sends expiry warnings. Optional but worth setting.
+	email {$ACME_EMAIL}
+}
+
+{$VOICEDECODE_DOMAIN} {
+	# 500 MB matches the app's own upload cap. Caddy's default is far smaller, so
+	# without this a long meeting is rejected by the proxy before the app sees it.
+	request_body {
+		max_size 500MB
+	}
+
+	reverse_proxy app:8000 {
+		# A 90-minute meeting takes minutes to transcribe and the browser holds a
+		# poll open throughout. Default proxy timeouts would sever it mid-job.
+		transport http {
+			read_timeout 1h
+			write_timeout 1h
+			dial_timeout 10s
+		}
+	}
+
+	encode gzip
+
+	header {
+		# HSTS: once a browser has seen this, it refuses plain HTTP for the domain.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		# The app sets its own CSP and frame options; these are belt-and-braces for
+		# any response that bypasses the app's middleware (e.g. a proxy error page).
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

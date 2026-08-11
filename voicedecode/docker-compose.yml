@@ -1,0 +1,49 @@
+# voicedecode deployment.
+#
+#   cp .env.example .env    # fill in the secrets, then:
+#   docker compose up -d
+#
+# Caddy terminates TLS and obtains a certificate from Let's Encrypt automatically.
+# If this host ALREADY runs nginx or Caddy for the main site, do not use the caddy
+# service here — see deploy/nginx-voicedecode.conf and the README.
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # The app must only answer to the real hostname, so pointing an unrelated
+      # name at this server's IP doesn't reach it.
+      VOICEDECODE_ALLOWED_HOSTS: ${VOICEDECODE_ALLOWED_HOSTS:-voice.sentinalogistics.com.my}
+    volumes:
+      - transcripts:/data   # finished transcripts, subject to the retention window
+      - cache:/cache        # provider responses, so re-runs don't re-pay for ASR
+      - uploads:/uploads    # in-flight audio only; deleted after transcription
+    # Deliberately NOT published to the host. Only Caddy reaches it, over the
+    # internal network — publishing 8000 would bypass TLS and the proxy entirely.
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"     # required for the ACME HTTP challenge, and to redirect to HTTPS
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data      # certificates live here — losing this re-issues them
+      - caddy_config:/config
+    environment:
+      VOICEDECODE_DOMAIN: ${VOICEDECODE_DOMAIN:-voice.sentinalogistics.com.my}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+
+volumes:
+  transcripts:
+  cache:
+  uploads:
+  caddy_data:
+  caddy_config:

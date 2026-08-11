@@ -1,0 +1,21 @@
+# Keep the build context small and secrets out of the image.
+.env
+.env.*
+!.env.example
+
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Runtime data must come from volumes, never be baked into the image.
+.voicedecode-cache/
+uploads/
+data/
+
+tests/
+.git/
+.github/
+*.md
+!README.md

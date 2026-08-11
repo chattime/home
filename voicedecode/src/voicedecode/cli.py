@@ -11,7 +11,7 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
 from voicedecode.cache import ResponseCache
-from voicedecode.config import MissingAPIKey, load_settings
+from voicedecode.config import InsecureDeployment, MissingAPIKey, load_settings
 from voicedecode.models import LANGUAGE_NAMES
 from voicedecode.pipeline import PipelineOptions, transcribe_file
 from voicedecode.providers import get_provider
@@ -177,12 +177,41 @@ def clear_cache() -> None:
 def serve(
     host: Annotated[str, typer.Option(help="Interface to bind.")] = "127.0.0.1",
     port: Annotated[int, typer.Option(help="Port to listen on.")] = 8000,
+    proxy_headers: Annotated[
+        bool,
+        typer.Option(
+            "--proxy-headers/--no-proxy-headers",
+            help="Trust X-Forwarded-* headers. Enable only behind a reverse proxy.",
+        ),
+    ] = False,
 ) -> None:
     """Start the web interface."""
     import uvicorn
 
-    console.print(f"voicedecode web UI on [bold]http://{host}:{port}[/]")
-    uvicorn.run("voicedecode.web.app:app", host=host, port=port, log_level="info")
+    settings = load_settings()
+    try:
+        # Fails closed: refuses to expose an unauthenticated instance beyond
+        # localhost rather than silently serving the world.
+        settings.verify_deployable(host=host)
+    except InsecureDeployment as exc:
+        _fail(str(exc))
+
+    local = host in {"127.0.0.1", "localhost", "::1"}
+    scheme = "http" if local or not settings.secure_cookies else "https"
+    console.print(f"voicedecode web UI on [bold]{scheme}://{host}:{port}[/]")
+    if not settings.auth_enabled:
+        console.print("[yellow]No password set[/] — local use only, do not expose this.")
+
+    uvicorn.run(
+        "voicedecode.web.app:app",
+        host=host,
+        port=port,
+        log_level="info",
+        # Without these, every request appears to come from the proxy and the
+        # login throttle would lock out all users at once.
+        proxy_headers=proxy_headers,
+        forwarded_allow_ips="*" if proxy_headers else None,
+    )
 
 
 if __name__ == "__main__":
